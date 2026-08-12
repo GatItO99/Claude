@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Horómetro</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 12px; background: #f4f4f5; color: #18181b; }
+  h1 { font-size: 1.2rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 18px 0 8px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .indicador { font-size: .8rem; padding: 4px 10px; border-radius: 999px; font-weight: 600; }
+  .ind-ok { background: #dcfce7; color: #166534; }
+  .ind-red { background: #fee2e2; color: #991b1b; }
+  .ind-espera { background: #e4e4e7; color: #52525b; }
+  .enlaces { display: flex; gap: 8px; flex-wrap: wrap; }
+  .enlaces a, button, .btn { font-size: .85rem; padding: 8px 12px; border-radius: 8px; border: 1px solid #d4d4d8; background: #fff; color: #18181b; text-decoration: none; cursor: pointer; }
+  .btn-primario { background: #16a34a; color: #fff; border-color: #16a34a; }
+  .btn-peligro { background: #dc2626; color: #fff; border-color: #dc2626; }
+  .btn-tenue { background: #fff; color: #52525b; }
+  .avisos { background: #fef3c7; border: 1px solid #fbbf24; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: .85rem; }
+  .avisos ul { margin: 6px 0 0; padding-left: 18px; }
+  .tarjeta { background: #fff; border: 1px solid #d4d4d8; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .tarjeta.retirado { opacity: .6; }
+  .fila-titulo { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .fila-titulo h3 { margin: 0; font-size: 1.05rem; }
+  .etq { color: #71717a; font-size: .8rem; }
+  .estado-motor { font-size: .75rem; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  .estado-motor.on { background: #dcfce7; color: #166534; }
+  .estado-motor.off { background: #e4e4e7; color: #52525b; }
+  .cifras { display: flex; gap: 18px; margin: 10px 0; flex-wrap: wrap; }
+  .cifra .n { font-size: 1.3rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .cifra .l { font-size: .75rem; color: #71717a; }
+  .mant { font-size: .82rem; margin-top: 4px; }
+  .mant .vencido { color: #b91c1c; font-weight: 700; }
+  .mant .porvencer { color: #b45309; font-weight: 700; }
+  .acciones { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .modal-fondo { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-end; justify-content: center; z-index: 50; }
+  .modal { background: #fff; border-radius: 12px 12px 0 0; padding: 16px; width: 100%; max-width: 480px; max-height: 88vh; overflow-y: auto; }
+  @media (min-width: 560px) { .modal-fondo { align-items: center; } .modal { border-radius: 12px; } }
+  .modal h3 { margin: 0 0 12px; }
+  .campo { margin-bottom: 10px; }
+  .campo label { display: block; font-size: .82rem; color: #52525b; margin-bottom: 3px; }
+  .campo input, .campo select, .campo textarea { width: 100%; padding: 8px; border: 1px solid #d4d4d8; border-radius: 6px; font-size: .95rem; font-family: inherit; }
+  .modal-botones { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .oculto { display: none !important; }
+  .error-form { color: #b91c1c; font-size: .82rem; margin-top: 6px; }
+  #motores-inactivos { margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Horómetro</h1>
+  <div>
+    <span id="indicador" class="indicador ind-espera">Cargando…</span>
+  </div>
+</header>
+
+<div class="enlaces">
+  <a href="/reporte" target="_blank" rel="noopener">Reporte diario</a>
+  <a href="/semana" target="_blank" rel="noopener">Reporte semanal</a>
+  <button class="btn-tenue" id="btn-actualizar">Actualizar</button>
+  <button class="btn-tenue" id="btn-motores">Motores</button>
+</div>
+
+<div id="avisos"></div>
+<div id="lista-motores"></div>
+<div id="motores-inactivos"></div>
+
+<div id="modal-raiz"></div>
+
+<script>
+'use strict';
+
+var estado = null; // última respuesta válida de /api/estado
+var refrescando = false;
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+function horaLocal(d) { return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
+function isoLocalInput(ms) {
+  var d = new Date(ms);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function marcarIndicador(clase, texto) {
+  var el = document.getElementById('indicador');
+  el.className = 'indicador ' + clase;
+  el.textContent = texto + ' · ' + horaLocal(new Date());
+}
+
+async function api(ruta, opciones) {
+  var res;
+  try {
+    res = await fetch(ruta, opciones);
+  } catch (e) {
+    throw { tipo: 'red', error: e };
+  }
+  var cuerpo = null;
+  try { cuerpo = await res.json(); } catch (e) { /* puede no traer cuerpo */ }
+  if (!res.ok) throw { tipo: 'rechazado', codigo: res.status, mensaje: cuerpo && cuerpo.error };
+  return cuerpo;
+}
+
+async function cargarEstado() {
+  if (refrescando) return;
+  refrescando = true;
+  try {
+    var nuevo = await api('/api/estado');
+    estado = nuevo;
+    marcarIndicador('ind-ok', 'Conectado');
+  } catch (e) {
+    if (e.tipo === 'red') marcarIndicador('ind-red', 'Sin servidor');
+    else marcarIndicador('ind-red', 'Rechazado: ' + (e.mensaje || e.codigo));
+    refrescando = false;
+    return;
+  }
+  refrescando = false;
+  try {
+    render();
+  } catch (e) {
+    console.error(e);
+    marcarIndicador('ind-red', 'Error al dibujar');
+  }
+}
+
+async function enviarEvento(motorId, tipo, extra) {
+  var cuerpo = Object.assign({ motor: motorId, tipo: tipo }, extra || {});
+  await api('/api/evento', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  await cargarEstado();
+}
+
+function render() {
+  if (!estado) return;
+
+  var avisosDiv = document.getElementById('avisos');
+  if (estado.avisos && estado.avisos.length) {
+    avisosDiv.innerHTML = '<div class="avisos"><b>Avisos</b><ul>' +
+      estado.avisos.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul></div>';
+  } else {
+    avisosDiv.innerHTML = '';
+  }
+
+  var activos = estado.motores.filter(function (m) { return m.activo; });
+  var inactivos = estado.motores.filter(function (m) { return !m.activo; });
+
+  document.getElementById('lista-motores').innerHTML = activos.map(tarjetaMotor).join('') ||
+    '<p>No hay motores activos todavía. Usa "Motores" para dar de alta el primero.</p>';
+
+  var elInactivos = document.getElementById('motores-inactivos');
+  if (inactivos.length) {
+    elInactivos.innerHTML = '<details><summary>Motores retirados (' + inactivos.length + ')</summary>' +
+      inactivos.map(function (m) {
+        return '<div class="tarjeta retirado"><div class="fila-titulo"><h3>' + esc(m.nombre) + '</h3>' +
+          '<button class="btn-tenue" onclick="reactivarMotor(\'' + m.id + '\')">Reactivar</button></div></div>';
+      }).join('') + '</details>';
+  } else {
+    elInactivos.innerHTML = '';
+  }
+}
+
+function tarjetaMotor(m) {
+  var mant = (m.mantenimientos || []).map(function (x) {
+    var claseCss = x.horasFaltan <= 0 ? 'vencido' : (x.horasFaltan <= 20 ? 'porvencer' : '');
+    return '<div class="mant ' + claseCss + '">' + esc(x.clase) + ': ' + x.horasDesde + ' / ' + x.cada + ' h' +
+      (x.horasFaltan <= 0 ? ' — VENCIDO' : ' (faltan ' + x.horasFaltan + ' h)') + '</div>';
+  }).join('');
+
+  var consumoAviso = m.consumo ? '<div class="mant porvencer">' + esc(m.consumo.mensaje) + '</div>' : '';
+
+  var accionArranquePara = m.corriendo
+    ? '<button class="btn-peligro" onclick="accionSimple(\'' + m.id + '\',\'parada\')">Parar</button>'
+    : '<button class="btn-primario" onclick="accionSimple(\'' + m.id + '\',\'arranque\')">Arrancar</button>';
+
+  return '<div class="tarjeta">' +
+    '<div class="fila-titulo"><div><h3>' + esc(m.nombre) + '</h3>' +
+      (m.etiqueta ? '<div class="etq">' + esc(m.etiqueta) + '</div>' : '') + '</div>' +
+      '<span class="estado-motor ' + (m.corriendo ? 'on' : 'off') + '">' + (m.corriendo ? 'Corriendo' : 'Parado') + '</span></div>' +
+    '<div class="cifras">' +
+      '<div class="cifra"><div class="n">' + m.horas + '</div><div class="l">horas de motor</div></div>' +
+      '<div class="cifra"><div class="n">' + m.horasPagadas + '</div><div class="l">horas facturables</div></div>' +
+    '</div>' +
+    mant + consumoAviso +
+    '<div class="acciones">' +
+      accionArranquePara +
+      '<button onclick="abrirFormularioParo(\'' + m.id + '\')">Paro</button>' +
+      '<button onclick="abrirFormularioDetalle(\'' + m.id + '\')">Detalle a parada</button>' +
+      '<button onclick="abrirFormularioAjuste(\'' + m.id + '\')">Ajuste</button>' +
+      '<button onclick="abrirFormularioLectura(\'' + m.id + '\')">Lectura física</button>' +
+      '<button onclick="abrirFormularioMantenimiento(\'' + m.id + '\')">Servicio hecho</button>' +
+      '<button onclick="abrirFormularioCombustible(\'' + m.id + '\')">Combustible</button>' +
+      '<button onclick="abrirFormularioNota(\'' + m.id + '\')">Nota</button>' +
+      '<button class="btn-tenue" onclick="abrirFormularioMotor(\'' + m.id + '\')">Editar motor</button>' +
+    '</div>' +
+  '</div>';
+}
+
+async function accionSimple(motorId, tipo) {
+  try {
+    await enviarEvento(motorId, tipo);
+  } catch (e) {
+    alert(mensajeError(e));
+  }
+}
+
+async function reactivarMotor(motorId) {
+  try {
+    await api('/api/motor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: motorId, activo: true }) });
+    await cargarEstado();
+  } catch (e) {
+    alert(mensajeError(e));
+  }
+}
+
+function mensajeError(e) {
+  if (e && e.tipo === 'red') return 'Sin conexión con el servidor.';
+  if (e && e.tipo === 'rechazado') return 'El servidor rechazó la acción: ' + (e.mensaje || e.codigo);
+  return 'Error inesperado: ' + (e && e.message ? e.message : e);
+}
+
+function cerrarModal() { document.getElementById('modal-raiz').innerHTML = ''; }
+
+function abrirModal(html) {
+  document.getElementById('modal-raiz').innerHTML =
+    '<div class="modal-fondo" onclick="if(event.target===this) cerrarModal()"><div class="modal">' + html + '</div></div>';
+}
+
+function opcionesMotivo(seleccionado) {
+  var motivos = (estado.config && estado.config.motivos) || [];
+  return '<option value="">(sin motivo)</option>' + motivos.map(function (mo) {
+    return '<option value="' + esc(mo) + '"' + (mo === seleccionado ? ' selected' : '') + '>' + esc(mo) + '</option>';
+  }).join('');
+}
+
+function abrirFormularioParo(motorId) {
+  var ahora = Date.now();
+  abrirModal(
+    '<h3>Registrar paro</h3>' +
+    '<div class="campo"><label>Inicio</label><input type="datetime-local" id="f-ini" value="' + isoLocalInput(ahora - 3600000) + '"></div>' +
+    '<div class="campo"><label>Fin</label><input type="datetime-local" id="f-fin" value="' + isoLocalInput(ahora) + '"></div>' +
+    '<div class="campo"><label>Motivo</label><select id="f-motivo">' + opcionesMotivo() + '</select></div>' +
+    '<div class="campo"><label>Nota (opcional)</label><textarea id="f-nota" rows="2"></textarea></div>' +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarParo(\'' + motorId + '\')">Guardar</button></div>'
+  );
+}
+
+async function confirmarParo(motorId) {
+  var i = new Date(document.getElementById('f-ini').value).getTime();
+  var f = new Date(document.getElementById('f-fin').value).getTime();
+  if (!i || !f || f < i) { document.getElementById('f-error').textContent = 'Revisa las fechas.'; return; }
+  var motivo = document.getElementById('f-motivo').value;
+  var nota = document.getElementById('f-nota').value;
+  try {
+    await enviarEvento(motorId, 'paro', { i: i, f: f, motivo: motivo || undefined, nota: nota || undefined });
+    cerrarModal();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+function abrirFormularioDetalle(motorId) {
+  abrirModal(
+    '<h3>Anexar motivo a la parada</h3>' +
+    '<p style="font-size:.85rem;color:#52525b">Se agrega a la última parada que todavía no tenga motivo, sin reescribirla.</p>' +
+    '<div class="campo"><label>Motivo</label><select id="f-motivo">' + opcionesMotivo() + '</select></div>' +
+    '<div class="campo"><label>Nota (opcional)</label><textarea id="f-nota" rows="2"></textarea></div>' +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarDetalle(\'' + motorId + '\')">Guardar</button></div>'
+  );
+}
+
+async function confirmarDetalle(motorId) {
+  var motivo = document.getElementById('f-motivo').value;
+  var nota = document.getElementById('f-nota').value;
+  try {
+    await enviarEvento(motorId, 'detalle', { motivo: motivo || undefined, nota: nota || undefined });
+    cerrarModal();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+function abrirFormularioAjuste(motorId) {
+  abrirModal(
+    '<h3>Ajuste manual de horas</h3>' +
+    '<p style="font-size:.85rem;color:#52525b">Suma o resta horas al acumulado (usa negativo para restar).</p>' +
+    '<div class="campo"><label>Horas</label><input type="number" step="0.01" id="f-horas" value="0"></div>' +
+    '<div class="campo"><label>Nota (opcional)</label><textarea id="f-nota" rows="2"></textarea></div>' +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarAjuste(\'' + motorId + '\')">Guardar</button></div>'
+  );
+}
+
+async function confirmarAjuste(motorId) {
+  var horas = parseFloat(document.getElementById('f-horas').value);
+  if (!isFinite(horas)) { document.getElementById('f-error').textContent = 'Ingresa un número.'; return; }
+  var nota = document.getElementById('f-nota').value;
+  try {
+    await enviarEvento(motorId, 'ajuste', { horas: horas, nota: nota || undefined });
+    cerrarModal();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+function abrirFormularioLectura(motorId) {
+  var m = estado.motores.find(function (x) { return x.id === motorId; });
+  abrirModal(
+    '<h3>Lectura del horómetro físico</h3>' +
+    '<p style="font-size:.85rem;color:#52525b">Fija el acumulado contra lo que marca el equipo. Ahora mismo el sistema calcula ' + (m ? m.horas : '?') + ' h.</p>' +
+    '<div class="campo"><label>Horas que marca el horómetro</label><input type="number" step="0.01" id="f-horas"></div>' +
+    '<div class="campo"><label>Nota (opcional)</label><textarea id="f-nota" rows="2"></textarea></div>' +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarLectura(\'' + motorId + '\')">Guardar</button></div>'
+  );
+}
+
+async function confirmarLectura(motorId) {
+  var horas = parseFloat(document.getElementById('f-horas').value);
+  if (!isFinite(horas) || horas < 0) { document.getElementById('f-error').textContent = 'Ingresa un número válido.'; return; }
+  var nota = document.getElementById('f-nota').value;
+  try {
+    await enviarEvento(motorId, 'lectura', { horas: horas, nota: nota || undefined });
+    cerrarModal();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+function abrirFormularioMantenimiento(motorId) {
+  var m = estado.motores.find(function (x) { return x.id === motorId; });
+  var clases = (m && m.mantenimientos || []).map(function (x) { return x.clase; });
+  abrirModal(
+    '<h3>Registrar servicio hecho</h3>' +
+    '<div class="campo"><label>Clase de mantenimiento</label><select id="f-clase">' +
+      clases.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') +
+    '</select></div>' +
+    '<div class="campo"><label>Nota (opcional)</label><textarea id="f-nota" rows="2"></textarea></div>' +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarMantenimiento(\'' + motorId + '\')">Guardar</button></div>'
+  );
+}
+
+async function confirmarMantenimiento(motorId) {
+  var clase = document.getElementById('f-clase').value;
+  if (!clase) { document.getElementById('f-error').textContent = 'Este motor no tiene clases de mantenimiento configuradas.'; return; }
+  var nota = document.getElementById('f-nota').value;
+  try {
+    await enviarEvento(motorId, 'mantenimiento', { clase: clase, nota: nota || undefined });
+    cerrarModal();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+function abrirFormularioCombustible(motorId) {
+  var unidad = (estado.config && estado.config.unidadComb) || '';
+  abrirModal(
+    '<h3>Carga de combustible</h3>' +
+    '<div class="campo"><label>Cantidad (' + esc(unidad) + ')</label><input type="number" step="0.01" id="f-cantidad"></div>' +
+    '<div class="campo"><label>Nota (opcional)</label><textarea id="f-nota" rows="2"></textarea></div>' +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarCombustible(\'' + motorId + '\')">Guardar</button></div>'
+  );
+}
+
+async function confirmarCombustible(motorId) {
+  var cantidad = parseFloat(document.getElementById('f-cantidad').value);
+  if (!isFinite(cantidad) || cantidad < 0) { document.getElementById('f-error').textContent = 'Ingresa un número válido.'; return; }
+  var nota = document.getElementById('f-nota').value;
+  try {
+    await enviarEvento(motorId, 'combustible', { cantidad: cantidad, nota: nota || undefined });
+    cerrarModal();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+function abrirFormularioNota(motorId) {
+  abrirModal(
+    '<h3>Nota</h3>' +
+    '<div class="campo"><textarea id="f-nota" rows="3" autofocus></textarea></div>' +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarNota(\'' + motorId + '\')">Guardar</button></div>'
+  );
+}
+
+async function confirmarNota(motorId) {
+  var nota = document.getElementById('f-nota').value;
+  if (!nota) { document.getElementById('f-error').textContent = 'Escribe algo.'; return; }
+  try {
+    await enviarEvento(motorId, 'nota', { nota: nota });
+    cerrarModal();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+function abrirFormularioMotor(motorId) {
+  var m = motorId ? estado.motores.find(function (x) { return x.id === motorId; }) : null;
+  abrirModal(
+    '<h3>' + (m ? 'Editar motor' : 'Nuevo motor') + '</h3>' +
+    '<div class="campo"><label>Nombre</label><input type="text" id="f-nombre" value="' + (m ? esc(m.nombre) : '') + '"></div>' +
+    '<div class="campo"><label>Etiqueta</label><input type="text" id="f-etiqueta" value="' + (m ? esc(m.etiqueta) : '') + '" placeholder="Bomba 1 ▪︎ Weichai 250"></div>' +
+    (m ? '' :
+      '<div class="campo"><label>Lectura inicial del horómetro (h)</label><input type="number" step="0.01" id="f-basehoras" value="0"></div>'
+    ) +
+    (m ? '<div class="campo"><label><input type="checkbox" id="f-activo" ' + (m.activo ? 'checked' : '') + '> Activo</label></div>' : '') +
+    '<div id="f-error" class="error-form"></div>' +
+    '<div class="modal-botones"><button class="btn-tenue" onclick="cerrarModal()">Cancelar</button>' +
+    '<button class="btn-primario" onclick="confirmarMotor(' + (motorId ? '\'' + motorId + '\'' : 'null') + ')">Guardar</button></div>'
+  );
+}
+
+async function confirmarMotor(motorId) {
+  var nombre = document.getElementById('f-nombre').value.trim();
+  if (!nombre) { document.getElementById('f-error').textContent = 'Falta el nombre.'; return; }
+  var etiqueta = document.getElementById('f-etiqueta').value.trim();
+  var cuerpo = { nombre: nombre, etiqueta: etiqueta };
+  if (motorId) {
+    cuerpo.id = motorId;
+    cuerpo.activo = document.getElementById('f-activo').checked;
+  } else {
+    var base = parseFloat(document.getElementById('f-basehoras').value);
+    cuerpo.baseHoras = isFinite(base) ? base : 0;
+  }
+  try {
+    await api('/api/motor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    cerrarModal();
+    await cargarEstado();
+  } catch (e) { document.getElementById('f-error').textContent = mensajeError(e); }
+}
+
+document.getElementById('btn-actualizar').addEventListener('click', cargarEstado);
+document.getElementById('btn-motores').addEventListener('click', function () { abrirFormularioMotor(null); });
+
+cargarEstado();
+setInterval(cargarEstado, 30000);
+</script>
+</body>
+</html>
